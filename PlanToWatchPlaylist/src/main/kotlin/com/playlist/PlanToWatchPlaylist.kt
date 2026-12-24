@@ -97,9 +97,10 @@ class PlanToWatchPlaylist : MainAPI() {
 
     private fun getPlanToWatchItems(): List<DataStoreHelper.BookmarkedData> {
         return DataStoreHelper.getAllWatchStateIds()
-            .filter { id -> DataStoreHelper.getResultWatchState(id) == WatchType.PLANTOWATCH }
-            .mapNotNull { id -> DataStoreHelper.getBookmarkedData(id) }
+            ?.filter { id -> DataStoreHelper.getResultWatchState(id) == WatchType.PLANTOWATCH }
+            ?.mapNotNull { id -> DataStoreHelper.getBookmarkedData(id) }
             // Prevent the playlist from accidentally adding itself
-            .filter { it.apiName != this.name }
+            ?.filter { it.apiName != this.name }
+            ?: emptyList()
     }
 }
