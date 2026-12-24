@@ -70,14 +70,22 @@ class PlanToWatchPlaylist : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val parts = data.split("|||", limit = 2)
-        if (parts.size != 2) return false
+        // Strip mainUrl in case Cloudstream's fixUrl() prepended it to the payload
+        val cleanData = data.removePrefix("$mainUrl/").removePrefix(mainUrl)
+        val parts = cleanData.split("|||", limit = 2)
 
-        val apiName = parts[0]
-        val videoUrl = parts[1]
+        val apiName = if (parts.size == 2) parts[0] else ""
+        val videoUrl = if (parts.size == 2) parts[1] else cleanData
 
-        // Look up the original extension that scraped this video
-        val originalApi = APIHolder.getApiFromNameNull(apiName) ?: return false
+        // Look up by exact name, case-insensitive name, or matching domain
+        val originalApi = APIHolder.getApiFromNameNull(apiName)
+            ?: APIHolder.allProviders.firstOrNull { it.name.equals(apiName, ignoreCase = true) }
+            ?: APIHolder.allProviders.firstOrNull {
+                it.name != this.name &&
+                it.mainUrl.isNotBlank() &&
+                videoUrl.startsWith(it.mainUrl, ignoreCase = true)
+            }
+            ?: return false
 
         // Run the original provider's load() first in case it transforms the URL for loadLinks()
         val loaded = try {
