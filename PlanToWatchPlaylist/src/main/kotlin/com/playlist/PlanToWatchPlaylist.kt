@@ -15,25 +15,49 @@ class PlanToWatchPlaylist : MainAPI() {
     override val supportedTypes = setOf(TvType.NSFW, TvType.Movie, TvType.TvSeries)
 
     override val mainPage = mainPageOf(
-        "playlist" to "My Playlists"
+        "playlists" to "My Playlists"
     )
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val items = getPlanToWatchItems()
-        val firstPoster = items.firstOrNull()?.posterUrl
+        val planToWatch = getItemsByWatchType(WatchType.PLANTOWATCH)
+        val watching = getItemsByWatchType(WatchType.WATCHING)
+        val completed = getItemsByWatchType(WatchType.COMPLETED)
 
-        val playlistEntry = newTvSeriesSearchResponse(
-            name = "Plan to Watch (${items.size} videos)",
-            url = "$mainUrl/plan-to-watch",
-            type = TvType.TvSeries
-        ) {
-            this.posterUrl = firstPoster
-        }
+        val cards = listOf(
+            newTvSeriesSearchResponse(
+                name = "Plan to Watch (${planToWatch.size})",
+                url = "$mainUrl/plan-to-watch",
+                type = TvType.TvSeries
+            ) {
+                this.posterUrl = planToWatch.firstOrNull()?.posterUrl
+            },
+            newTvSeriesSearchResponse(
+                name = "Plan to Watch - Shuffled (${planToWatch.size})",
+                url = "$mainUrl/plan-to-watch-shuffled",
+                type = TvType.TvSeries
+            ) {
+                this.posterUrl = planToWatch.randomOrNull()?.posterUrl
+            },
+            newTvSeriesSearchResponse(
+                name = "Watching (${watching.size})",
+                url = "$mainUrl/watching",
+                type = TvType.TvSeries
+            ) {
+                this.posterUrl = watching.firstOrNull()?.posterUrl
+            },
+            newTvSeriesSearchResponse(
+                name = "Completed (${completed.size})",
+                url = "$mainUrl/completed",
+                type = TvType.TvSeries
+            ) {
+                this.posterUrl = completed.firstOrNull()?.posterUrl
+            }
+        )
 
         return newHomePageResponse(
             list = HomePageList(
                 name = request.name,
-                list = listOf(playlistEntry),
+                list = cards,
                 isHorizontalImages = true
             ),
             hasNext = false
@@ -41,10 +65,18 @@ class PlanToWatchPlaylist : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val items = getPlanToWatchItems()
+        val (playlistTitle, items) = when {
+            url.endsWith("/plan-to-watch-shuffled") ->
+                "Plan to Watch (Shuffled)" to getItemsByWatchType(WatchType.PLANTOWATCH).shuffled()
+            url.endsWith("/watching") ->
+                "Watching Playlist" to getItemsByWatchType(WatchType.WATCHING)
+            url.endsWith("/completed") ->
+                "Completed Playlist" to getItemsByWatchType(WatchType.COMPLETED)
+            else ->
+                "Plan to Watch Playlist" to getItemsByWatchType(WatchType.PLANTOWATCH)
+        }
 
         val episodes = items.mapIndexed { index, item ->
-            // Bundle the original provider name and video URL together
             val payload = "${item.apiName}|||${item.url}"
             newEpisode(payload) {
                 this.name = item.name
@@ -54,13 +86,13 @@ class PlanToWatchPlaylist : MainAPI() {
         }
 
         return newTvSeriesLoadResponse(
-            name = "Plan to Watch Playlist",
+            name = playlistTitle,
             url = url,
             type = TvType.TvSeries,
             episodes = episodes
         ) {
             this.posterUrl = items.firstOrNull()?.posterUrl
-            this.plot = "Auto-generated playlist from your Cloudstream Plan to Watch bookmarks."
+            this.plot = "Auto-generated playlist (${items.size} videos) from your Cloudstream bookmarks."
         }
     }
 
@@ -70,14 +102,12 @@ class PlanToWatchPlaylist : MainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        // Strip mainUrl in case Cloudstream's fixUrl() prepended it to the payload
         val cleanData = data.removePrefix("$mainUrl/").removePrefix(mainUrl)
         val parts = cleanData.split("|||", limit = 2)
 
         val apiName = if (parts.size == 2) parts[0] else ""
         val videoUrl = if (parts.size == 2) parts[1] else cleanData
 
-        // Look up by exact name, case-insensitive name, or matching domain
         val originalApi = APIHolder.getApiFromNameNull(apiName)
             ?: APIHolder.allProviders.firstOrNull { it.name.equals(apiName, ignoreCase = true) }
             ?: APIHolder.allProviders.firstOrNull {
@@ -87,7 +117,6 @@ class PlanToWatchPlaylist : MainAPI() {
             }
             ?: return false
 
-        // Run the original provider's load() first in case it transforms the URL for loadLinks()
         val loaded = try {
             originalApi.load(videoUrl)
         } catch (e: Exception) {
@@ -103,11 +132,10 @@ class PlanToWatchPlaylist : MainAPI() {
         return originalApi.loadLinks(targetData, isCasting, subtitleCallback, callback)
     }
 
-    private fun getPlanToWatchItems(): List<DataStoreHelper.BookmarkedData> {
+    private fun getItemsByWatchType(watchType: WatchType): List<DataStoreHelper.BookmarkedData> {
         return DataStoreHelper.getAllWatchStateIds()
-            ?.filter { id -> DataStoreHelper.getResultWatchState(id) == WatchType.PLANTOWATCH }
+            ?.filter { id -> DataStoreHelper.getResultWatchState(id) == watchType }
             ?.mapNotNull { id -> DataStoreHelper.getBookmarkedData(id) }
-            // Prevent the playlist from accidentally adding itself
             ?.filter { it.apiName != this.name }
             ?: emptyList()
     }
